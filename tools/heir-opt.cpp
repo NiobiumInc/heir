@@ -21,6 +21,9 @@
 #include "lib/Dialect/Cheddar/Transforms/BufferizableOpInterfaceImpl.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
 #include "lib/Dialect/Cheddar/Transforms/FuseOps.h"
+#include "lib/Dialect/CheddarGPU/Conversions/CheddarGPUToGPU/CheddarGPUToGPU.h"
+#include "lib/Dialect/CheddarGPU/IR/CheddarGPUDialect.h"
+#include "lib/Dialect/CheddarGPU/Transforms/BufferizableOpInterfaceImpl.h"
 #include "lib/Dialect/Comb/IR/CombDialect.h"
 #include "lib/Dialect/Debug/IR/DebugDialect.h"
 #include "lib/Dialect/Debug/Transforms/Passes.h"
@@ -55,6 +58,7 @@
 #include "lib/Dialect/Polynomial/IR/PolynomialDialect.h"
 #include "lib/Dialect/Polynomial/Transforms/Passes.h"
 #include "lib/Dialect/Poulpy/IR/PoulpyDialect.h"
+#include "lib/Dialect/Preprocessing/Conversions/PreprocessingToCheddar/PreprocessingToCheddar.h"
 #include "lib/Dialect/Preprocessing/Conversions/PreprocessingToLattigo/PreprocessingToLattigo.h"
 #include "lib/Dialect/Preprocessing/Conversions/PreprocessingToMemref/PreprocessingToMemref.h"
 #include "lib/Dialect/Preprocessing/Conversions/PreprocessingToOpenfhe/PreprocessingToOpenfhe.h"
@@ -183,7 +187,10 @@
 #include "mlir/include/mlir/Dialect/ControlFlow/Transforms/BufferizableOpInterfaceImpl.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/EmitC/IR/EmitC.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/Extensions/AllExtensions.h"  // from @llvm-project
-#include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"     // from @llvm-project
+#include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"    // from @llvm-project
+#include "mlir/include/mlir/Dialect/GPU/IR/GPUDialect.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/GPU/Transforms/BufferDeallocationOpInterfaceImpl.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/GPU/Transforms/Passes.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/LLVMIR/LLVMDialect.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/Passes.h"       // from @llvm-project
@@ -207,6 +214,7 @@
 #include "mlir/include/mlir/Tools/mlir-opt/MlirOptMain.h"  // from @llvm-project
 #include "mlir/include/mlir/Transforms/InliningUtils.h"    // from @llvm-project
 #include "mlir/include/mlir/Transforms/Passes.h"           // from @llvm-project
+#include "stablehlo/dialect/StablehloOps.h"                // from @stablehlo
 
 using namespace mlir;
 using namespace heir;
@@ -261,6 +269,7 @@ int main(int argc, char** argv) {
   registry.insert<ckks::CKKSDialect>();
   registry.insert<cggi::CGGIDialect>();
   registry.insert<cheddar::CheddarDialect>();
+  registry.insert<cheddar_gpu::CheddarGPUDialect>();
   registry.insert<comb::CombDialect>();
   registry.insert<debug::DebugDialect>();
   registry.insert<jaxite::JaxiteDialect>();
@@ -291,10 +300,18 @@ int main(int argc, char** argv) {
   registry.insert<mlir::arith::ArithDialect>();
   registry.insert<bufferization::BufferizationDialect>();
   registry.insert<func::FuncDialect>();
+  // Upstream GPU dialect for kernel outlining and device offloading.
+  // Note: We deliberately register only GPUDialect and its outlining passes in
+  // heir-opt (and exclude NVVMDialect / LLVMIRTransforms, see
+  // LLVMDummyInlinerInterface above) to keep heir-opt build times minimal and
+  // avoid backend target coupling. NVVM lowering is handled downstream by
+  // mlir-opt.
+  registry.insert<gpu::GPUDialect>();
   registry.insert<math::MathDialect>();
   registry.insert<memref::MemRefDialect>();
   registry.insert<polynomial::PolynomialDialect>();
   registry.insert<scf::SCFDialect>();
+  registry.insert<stablehlo::StablehloDialect>();
   registry.insert<tensor::TensorDialect>();
   registry.insert<openfhe::OpenfheDialect>();
   openfhe::registerOpenfheToEmitCInterface(registry);
@@ -328,6 +345,7 @@ int main(int argc, char** argv) {
   // Misc
   registerTransformsPasses();      // canonicalize, cse, etc.
   affine::registerAffinePasses();  // loop unrolling
+  registerGPUPasses();             // gpu-kernel-outlining, etc.
   registerLinalgPasses();          // linalg to loops
   memref::registerMemRefPasses();  // fold-memref-alias-ops, etc.
 
@@ -362,6 +380,7 @@ int main(int argc, char** argv) {
   bufferization::registerBufferizationPasses();
   mlir::arith::registerBufferizableOpInterfaceExternalModels(registry);
   mlir::arith::registerBufferDeallocationOpInterfaceExternalModels(registry);
+  mlir::gpu::registerBufferDeallocationOpInterfaceExternalModels(registry);
   bufferization::registerBufferizableOpInterfaceExternalModels(registry);
   bufferization::func_ext::registerBufferizableOpInterfaceExternalModels(
       registry);
@@ -490,6 +509,7 @@ int main(int argc, char** argv) {
 
   // Dialect conversion passes in HEIR
   bgv::registerBGVToLWEPasses();
+  cheddar_gpu::registerCheddarGPUToGPUPasses();
   lwe::registerLWEToJaxiteWordPasses();
   lwe::registerLWEToLattigoPasses();
   lwe::registerLWEToOpenfhePasses();
@@ -504,9 +524,10 @@ int main(int argc, char** argv) {
   registerCGGIToJaxitePasses();
   registerCGGIToTfheRustBoolPasses();
   registerCGGIToTfheRustPasses();
+  preprocessing::registerPreprocessingToCheddarPasses();
+  preprocessing::registerPreprocessingToLattigoPasses();
   preprocessing::registerPreprocessingToMemrefPasses();
   preprocessing::registerPreprocessingToOpenfhePasses();
-  preprocessing::registerPreprocessingToLattigoPasses();
   registerSecretToBGVPasses();
   registerSecretToCGGIPasses();
   registerSecretToCKKSPasses();
@@ -528,6 +549,7 @@ int main(int argc, char** argv) {
   secret::registerBufferizableOpInterfaceExternalModels(registry);
   lattigo::registerBufferizableOpInterfaceExternalModels(registry);
   cheddar::registerBufferizableOpInterfaceExternalModels(registry);
+  cheddar_gpu::registerBufferizableOpInterfaceExternalModels(registry);
   preprocessing::registerBufferizableOpInterfaceExternalModels(registry);
   registerIncreasesMulDepthOpInterface(registry);
   registerLayoutConversionHoistableInterface(registry);
@@ -535,6 +557,11 @@ int main(int argc, char** argv) {
   registerOperandLayoutRequirementOpInterface(registry);
   registerPlaintextOperandInterface(registry);
   registerReducesLevelOpInterfaceExternalModels(registry);
+
+  PassPipelineRegistration<>(
+      "ckks-to-polynomial",
+      "Lower CKKS ops, including relinearization, to the polynomial dialect",
+      ::mlir::heir::ckksToPolynomialPipelineBuilder);
 
   PassPipelineRegistration<>(
       "heir-polynomial-to-llvm",

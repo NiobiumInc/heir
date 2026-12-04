@@ -52,6 +52,9 @@ cc_binary(
         "@heir//lib/Dialect/Cheddar/Transforms:BufferizableOpInterfaceImpl",
         "@heir//lib/Dialect/Cheddar/Transforms:CheddarBufferize",
         "@heir//lib/Dialect/Cheddar/Transforms:FuseOps",
+        "@heir//lib/Dialect/CheddarGPU/Conversions/CheddarGPUToGPU",
+        "@heir//lib/Dialect/CheddarGPU/IR:Dialect",
+        "@heir//lib/Dialect/CheddarGPU/Transforms:BufferizableOpInterfaceImpl",
         "@heir//lib/Dialect/Comb/IR:Dialect",
         "@heir//lib/Dialect/Debug/IR:Dialect",
         "@heir//lib/Dialect/Debug/Transforms",
@@ -84,6 +87,7 @@ cc_binary(
         "@heir//lib/Dialect/Polynomial/IR:Dialect",
         "@heir//lib/Dialect/Polynomial/Transforms",
         "@heir//lib/Dialect/Poulpy/IR:Dialect",
+        "@heir//lib/Dialect/Preprocessing/Conversions/PreprocessingToCheddar",
         "@heir//lib/Dialect/Preprocessing/Conversions/PreprocessingToLattigo",
         "@heir//lib/Dialect/Preprocessing/Conversions/PreprocessingToMemref",
         "@heir//lib/Dialect/Preprocessing/Conversions/PreprocessingToOpenfhe",
@@ -199,6 +203,8 @@ cc_binary(
         "@llvm-project//mlir:FuncExtensions",
         "@llvm-project//mlir:FuncToEmitC",
         "@llvm-project//mlir:FuncToLLVM",
+        "@llvm-project//mlir:GPUDialect",
+        "@llvm-project//mlir:GPUTransforms",
         "@llvm-project//mlir:IR",
         "@llvm-project//mlir:IndexToLLVM",
         "@llvm-project//mlir:InliningUtils",
@@ -226,6 +232,7 @@ cc_binary(
         "@llvm-project//mlir:Transforms",
         "@llvm-project//mlir:UBToLLVM",
         "@llvm-project//mlir:VectorToLLVM",
+        "@stablehlo//:stablehlo_ops",
     ],
 )
 
@@ -249,6 +256,7 @@ cc_binary(
         "@heir//lib/Target/TfheRustHL:TfheRustHLEmitter",
         "@heir//lib/Target/Verilog:VerilogEmitter",
         "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:TargetCpp",
         "@llvm-project//mlir:TranslateLib",
     ],
 )
@@ -262,6 +270,7 @@ cc_binary(
         "@heir//lib/Dialect/CGGI/IR:Dialect",
         "@heir//lib/Dialect/CKKS/IR:Dialect",
         "@heir//lib/Dialect/Cheddar/IR:Dialect",
+        "@heir//lib/Dialect/CheddarGPU/IR:Dialect",
         "@heir//lib/Dialect/Comb/IR:Dialect",
         "@heir//lib/Dialect/Debug/IR:Dialect",
         "@heir//lib/Dialect/Jaxite/IR:Dialect",
@@ -287,6 +296,7 @@ cc_binary(
         "@llvm-project//mlir:ArithDialect",
         "@llvm-project//mlir:BufferizationDialect",
         "@llvm-project//mlir:FuncDialect",
+        "@llvm-project//mlir:GPUDialect",
         "@llvm-project//mlir:LLVMDialect",
         "@llvm-project//mlir:LinalgDialect",
         "@llvm-project//mlir:MathDialect",
@@ -296,6 +306,7 @@ cc_binary(
         "@llvm-project//mlir:SCFDialect",
         "@llvm-project//mlir:Support",
         "@llvm-project//mlir:TensorDialect",
+        "@stablehlo//:stablehlo_ops",
     ],
 )
 
@@ -333,6 +344,16 @@ bzl_library(
 )
 
 bzl_library(
+    name = "heir_cheddar_bzl",
+    srcs = ["heir-cheddar.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":heir_opt_bzl",
+        ":heir_translate_bzl",
+    ],
+)
+
+bzl_library(
     name = "heir_tfhe_rs",
     srcs = ["heir-tfhe-rs.bzl"],
     visibility = ["//visibility:public"],
@@ -348,8 +369,26 @@ bzl_library(
     visibility = ["//visibility:public"],
 )
 
+# Selectors for MemorySanitizer builds, used by llc.bzl to instrument LLVM IR
+# that is compiled outside the C++ toolchain.
+alias(
+    name = "msan_build",
+    actual = "@platforms//:incompatible",  # copybara: msan_build
+)
+
+alias(
+    name = "msan_track_origins_build",
+    actual = "@platforms//:incompatible",  # copybara: msan_track_origins_build
+)
+
 bzl_library(
     name = "mlir_translate_bzl",
     srcs = ["mlir-translate.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "mlir_opt_gpu_bzl",
+    srcs = ["mlir-opt-gpu.bzl"],
     visibility = ["//visibility:public"],
 )
